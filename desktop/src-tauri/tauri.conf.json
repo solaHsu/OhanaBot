@@ -29,7 +29,13 @@
       "../../bot/apps/__init__.py": "python/bot/apps/__init__.py",
       "../../bot/apps/_http.py": "python/bot/apps/_http.py",
       "../../bot/apps/chat.py": "python/bot/apps/chat.py",
-      "../../bot/apps/desktop.py": "python/bot/apps/desktop.py"
+      "../../bot/apps/desktop.py": "python/bot/apps/desktop.py",
+      "../../bot/apps/connections.py": "python/bot/apps/connections.py",
+      "../../bot/apps/napcat.py": "python/bot/apps/napcat.py",
+      "../../bot/apps/collector.py": "python/bot/apps/collector.py",
+      "../../bot/apps/inbox.py": "python/bot/apps/inbox.py",
+      "../../bot/apps/feishu/__init__.py": "python/bot/apps/feishu/__init__.py",
+      "../../bot/apps/feishu/user.py": "python/bot/apps/feishu/user.py"
     }
   }
 }

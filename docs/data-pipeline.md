@@ -1,5 +1,7 @@
 # 资料处理与人格初始化
 
+本文件适用于 `scripts/` 的离线资料管线和旧引擎的人格初始化。当前 CLI 和桌面会话由 ChatCore 独立创建和保存。 [当前工作区](chat-core.md)
+
 ## 1. 输入契约
 
 聊天 JSON 顶层包含 `metadata`、`chatInfo`、`statistics`、`messages`、`exportOptions`。消息读取 `id`、`seq`、`timestamp`、`time`、`sender`、`type`、`content`、`recalled`、`system`。`content` 内包含 `text`、`elements`、`resources` 和 `mentions`。
@@ -72,9 +74,11 @@
 
 ## 6. 脚本接口
 
-```text
+从仓库根目录运行。准备 Python 3.11+ 和 `pyyaml`、`jieba`，复制 `config/analysis.example.yaml` 为 `config/analysis.local.yaml`，填入本地来源、排除的机器人和候选参考成员。若 Windows 上缺少配置所用的 IANA 时区数据，可安装 `tzdata`。
+
+```powershell
 python scripts/01_preprocess.py --input content --output analysis --config config/analysis.local.yaml
 python scripts/02_sample.py --input analysis/corpus --output analysis/samples --seed 42
 ```
 
-预处理默认纯本地，不调用模型。分析模型步骤单独执行并遵守出站策略。重复运行同一输入与配置应得到相同记录集合、统计及样本；运行时间等非确定性字段不计入结果摘要。
+预处理与抽样在本地运行，结果写入 `analysis/`，包括输入摘要、语料、统计和样本。分析模型步骤单独执行并遵守出站策略。重复运行同一输入与配置应得到相同记录集合、统计及样本，运行时间等非确定性字段不计入结果摘要。 [隐私与数据边界](privacy-spec.md)

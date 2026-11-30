@@ -1,37 +1,39 @@
-# Ohana 设计文档
+# Ohana 文档
 
-文档与当前实现保持一致；目录、配置与行为以 `bot/` 代码为准。
+当前主线是 ChatCore、本地 CLI 和 Tauri 桌面工作区。从 [项目首页](../README.md) 可以启动离线聊天或桌面应用。
 
-## 阅读顺序
+## 当前主线
 
 | 文档 | 内容 |
 | --- | --- |
-| [architecture.md](architecture.md) | 定位、范围、端到端流程、模块目录与技术选择 |
-| [data-pipeline.md](data-pipeline.md) | 聊天与博客处理、抽样、统计、人格初始化 |
-| [engine-spec.md](engine-spec.md) | OneBot 接入、事件入库、发言判定、上下文、生成与发送 |
-| [memory-spec.md](memory-spec.md) | 人格基线、人物画像、日常记录、更新机制与存储 |
-| [privacy-spec.md](privacy-spec.md) | 数据分区、模型边界、隐私词表与处理流程 |
-| [implementation-plan.md](implementation-plan.md) | 环境、配置、部署步骤与验收清单 |
-| [lexicon-privacy.txt](lexicon-privacy.txt) | 可提交的隐私词表格式及占位示例 |
+| [整体架构](architecture.md) | CLI 和桌面请求如何经过 ChatCore，数据和能力如何分层 |
+| [聊天内核与应用](chat-core.md) | 内核接口、子会话、CLI、桌面 QQ 扫码、飞书本人授权及独立办公原型 |
+| [外部 App 准入协议](app-admission-protocol.md) | 接入协议草案、账号隔离和跨来源的上下文授权 |
+| [运行与验收](implementation-plan.md) | 启动、调试、测试和手工验收 |
+| [隐私与数据边界](privacy-spec.md) | 本地存储、模型请求、调试记录与历史资料的使用范围 |
 
-## 基本约定
+## 独立原型与历史实现
 
-- Ohana 是独立身份。历史材料用于提取表达习惯、兴趣和交流方式，不能把原作者经历写成 Ohana 的亲身经历。
-- 当前闭环：QQ 群聊文本交流、受限主动参与（三态判定 + 兴趣词）、可追溯记忆；私聊与网络发帖为后续能力。
-- Python 单进程服务、OneBot 11 HTTP API + HTTP POST、SQLite 权威记录 + Markdown 快照；关键依赖 pyyaml、jieba 与 pillow（图片压缩）。
-- 模型使用 DeepSeek（`deepseek-flash`）；参考成员映射与运行群名单只在本地配置中维护。
-- 文档内所有编号与人物示例均为虚构；实际映射、原始资料及运行数据留在本地。
+| 文档 | 内容 |
+| --- | --- |
+| [飞书办公助手原型](chat-core.md#飞书办公助手原型) | 独立 CLI 的群聊日结、待办和逐群发送。桌面集成暂缓 |
+| [旧 QQ 发言引擎](engine-spec.md) | OneBot 接入、消息入库、发言判定、上下文和发送 |
+| [旧 QQ 引擎部署与验收](implementation-plan.md#旧-qq-引擎) | 旧版配置、部署、验收和故障处理 |
+| [记忆与成长规范](memory-spec.md) | 旧引擎使用的人格基线、人物画像、日常记录及更新机制 |
+| [资料处理与人格初始化](data-pipeline.md) | 本地历史聊天与博客的归一化、脱敏、统计和抽样 |
+| [隐私词表格式](lexicon-privacy.txt) | 词表格式和占位示例 |
 
-## 关键文件速查
+旧引擎的人格基线来自对历史材料中表达习惯、兴趣与交流方式的提炼。Ohana 是独立身份，原作者经历属于历史参考资料。运行数据、真实群名单和身份映射在本地维护。
+
+## 代码入口速查
 
 | 项目 | 位置 |
 | --- | --- |
-| 人格与风格基线 | `bot/memory/soul.md`、`bot/memory/style.md` |
-| 兴趣词表 | `bot/memory/interests.md` |
-| 网页抓取 | `bot/tools/web.py` |
-| 重度任务桥接 | `bot/tools/harness.py`（cli=dsh headless）与 `bot/tools/web_harness.py`（web=DeepSeek 网页版）；产物在 runtime/harness/ |
-| 知识库 | `bot/engine/knowledge.py`（BM25 + 实体图 + 实体档案/主题综述；`manage knowledge rebuild / consolidate / export / query / stats`） |
-| 引擎入口 | `python -m bot.engine.main`（配置 `config/bot.local.yaml`） |
-| 管理命令 | `python -m bot.engine.manage init / export / update / harness-login / knowledge` |
-| 权威数据与快照 | `runtime/ohana.sqlite3`、`runtime/memory/` |
-| 测试 | `python -m unittest discover -s tests` |
+| 内核与 SQLite 存储 | [`bot/core/`](../bot/core/) |
+| 本地 CLI 与聊天处理器 | [`bot/apps/chat.py`](../bot/apps/chat.py) |
+| 桌面 Python 桥接 | [`bot/apps/desktop.py`](../bot/apps/desktop.py) |
+| Tauri 宿主与界面 | [`desktop/src-tauri/`](../desktop/src-tauri/) · [`desktop/ui/`](../desktop/ui/) |
+| QQ 扫码与本机 NapCat 运行 | [`bot/apps/napcat.py`](../bot/apps/napcat.py) |
+| 飞书用户授权与独立原型 | [`bot/apps/feishu/`](../bot/apps/feishu/) |
+| 旧 QQ 引擎、人设与工具 | [`bot/engine/`](../bot/engine/) · [`bot/memory/`](../bot/memory/) · [`bot/tools/`](../bot/tools/) |
+| 测试 | [`tests/`](../tests/) |

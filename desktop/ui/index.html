@@ -66,14 +66,55 @@
 
         <section class="settings-page inner-page" id="page-app" aria-labelledby="app-title" hidden>
           <div class="page-heading"><span class="app-mark large" id="app-icon" aria-hidden="true"></span><div><h1 id="app-title"></h1><p id="app-description"></p></div></div>
-          <div class="connection-card"><div><h2>连接状态</h2><p>群聊和私聊偏好保存在本地，接入平台后使用。</p></div><span class="connection-status"><span aria-hidden="true"></span>未连接</span></div>
-          <form id="app-form" class="settings-form">
-            <div class="setting-block"><div class="setting-heading"><div><h2><label for="app-groups">群聊</label></h2><p id="groups-help">每行填写一个群标识。</p></div><span id="group-count" class="count">0 个群</span></div>
-              <textarea id="app-groups" rows="4" spellcheck="false" aria-describedby="groups-help"></textarea>
+          <form id="connection-form" class="settings-form setting-block connection-form" autocomplete="off">
+            <div class="setting-heading"><div><h2>平台连接</h2><p id="connection-help"></p><p id="feishu-callback" hidden>应用重定向地址 <code>http://127.0.0.1:18764/feishu/callback</code></p></div>
+              <span class="connection-status" id="connection-status"><span class="mode-dot" aria-hidden="true"></span><strong id="connection-state">未连接</strong></span>
             </div>
-            <label class="setting-block toggle-row"><span><strong>允许私聊</strong><small>在此应用的接入配置中启用私聊。</small></span><input type="checkbox" id="allow-private" role="switch"><span class="switch" aria-hidden="true"></span></label>
+            <label id="qq-gateway-mode" class="gateway-mode" for="qq-mode" hidden><span>登录方式</span>
+              <select id="qq-mode"><option value="napcat">QQ 扫码登录</option><option value="manual">手动连接 OneBot</option></select>
+            </label>
+            <div class="connection-fields" id="connection-fields">
+              <label for="connection-identifier"><span id="identifier-label"></span><input type="text" id="connection-identifier" required spellcheck="false" maxlength="512"></label>
+              <label for="connection-secret"><span id="secret-label"></span><input type="password" id="connection-secret" autocomplete="off" maxlength="4096"></label>
+            </div>
+            <div id="qq-qr" class="qq-login-qr" hidden>
+              <img id="qq-qr-image" alt="QQ 扫码登录二维码" width="184" height="184">
+              <p>用手机 QQ 扫码并确认登录。</p>
+            </div>
+            <p id="connection-detail" role="status"></p>
+            <p id="feishu-authorization" hidden><a id="feishu-login-url" target="_blank" rel="noopener noreferrer">打开飞书授权页</a></p>
+            <p class="connection-note" id="connection-note"></p>
+            <div class="save-row connection-actions">
+              <button class="outline" id="disconnect-app" type="button" data-operation hidden>断开</button>
+              <button class="primary" id="connect-app" type="submit" data-operation>连接</button>
+            </div>
+          </form>
+          <form id="app-form" class="settings-form">
+            <div class="setting-block"><div class="setting-heading"><div><h2>收录会话</h2><p id="groups-help">勾选会话并保存。</p></div><span id="group-count" class="count">0 个群 · 0 个私聊</span></div>
+              <div id="conversation-picker" class="conversation-picker" hidden>
+                <label class="sr-only" for="conversation-search">搜索会话</label>
+                <input id="conversation-search" type="search" placeholder="搜索会话名称或 ID" autocomplete="off">
+                <div class="tracking-lists">
+                  <fieldset><legend>群聊</legend><div id="tracking-groups"></div></fieldset>
+                  <fieldset><legend>私聊</legend><div id="tracking-private"></div></fieldset>
+                </div>
+              </div>
+              <p class="connection-note" id="tracking-status"></p>
+              <details class="manual-groups" id="manual-groups">
+                <summary>手动填写群标识</summary>
+                <label class="sr-only" for="app-groups">群标识</label>
+                <textarea id="app-groups" rows="3" spellcheck="false" placeholder="每行一个群标识"></textarea>
+              </details>
+            </div>
             <div class="save-row"><span id="settings-note" role="status"></span><button class="primary" type="submit" data-operation>保存配置</button></div>
           </form>
+          <section class="settings-form setting-block archive-card" id="archive-card" aria-label="消息收录" hidden>
+            <div class="setting-heading"><div><h2>消息收录</h2><p id="archive-received"></p></div></div>
+            <dl class="archive-counts"><div><dt>消息</dt><dd id="archive-messages">0</dd></div>
+              <div><dt>已保存图片</dt><dd id="archive-images">0</dd></div>
+              <div><dt>待下载</dt><dd id="archive-pending">0</dd></div>
+              <div><dt>下载失败</dt><dd id="archive-failed">0</dd></div></dl>
+          </section>
         </section>
 
         <section class="inner-page activity-page" id="page-activity" aria-labelledby="activity-title" hidden>

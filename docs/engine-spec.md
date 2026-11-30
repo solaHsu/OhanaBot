@@ -1,6 +1,6 @@
-# 发言引擎规范
+# 旧 QQ 发言引擎规范
 
-本规范描述 `bot/engine/` 的当前实现行为：OneBot 接入、事件解析与入库、发言判定、上下文组装、生成与发送。
+本规范适用于独立运行的 `bot/engine/`，涵盖 OneBot 接入、事件解析与入库、发言判定、上下文组装、生成与发送。桌面 QQ 页面使用本地工作区配置，运行旧引擎应使用 `config/bot.local.yaml`。 [ChatCore 与桌面](chat-core.md) · [旧引擎部署](implementation-plan.md#旧-qq-引擎)
 
 ## 1. OneBot 11 接入
 
@@ -88,7 +88,7 @@ python -m bot.engine.main
 - 重型任务分流（`harness.backend: web`）首次使用先运行 `python -m bot.engine.manage harness-login` 完成网页版登录（有头窗口扫码；登录态保存在 `harness.web.profile_dir`，过期后重跑即可）；换账号用 `manage harness-login --reset`（旧登录态自动改名为时间戳备份，需要时改名回切）。
 - 知识整合（`manage knowledge consolidate`）默认用网页版生成档案/综述（`knowledge.consolidate_backend: web/api`，零 API token；未登录或缺依赖自动回退 API；`--think` 开深度思考，`--force` 强制重生成）；生成与引擎共用浏览器登录态，建议错峰运行。
 - 入库审核（`manage knowledge rebuild` 与任务完成后的自动入库）同样默认走网页版（`knowledge.classify_backend: web/api`）；自动入库在汇报发出后才执行（不影响群回复），网页版失败会自动回退 API 重试，避免丢知识。
-- 日志不记录密钥与聊天正文；判定与发送行为记录原因码（如 `reply:mention`、`decay:engaged`、`exit:command`）。
+- 判定日志记录原因码（如 `reply:mention`、`decay:engaged`、`exit:command`）。消息入库日志会记录昵称和正文前 40 个字符，生成及发送日志也可能包含回复。发送给模型的提示词可写入 `runtime/prompts/` 供调试。 [数据边界](privacy-spec.md)
 
 ## 8. 当前边界
 

@@ -3,18 +3,33 @@
 const element = (id) => document.getElementById(id);
 const tauri = window.__TAURI__?.core;
 const apps = {
-  qq: { name: "QQ", icon: "Q", placeholder: "例如 123456789" },
-  feishu: { name: "飞书", icon: "飞", placeholder: "例如 oc_群聊ID" },
+  qq: {
+    name: "QQ", icon: "Q", placeholder: "例如 123456789", identifier: "OneBot 11 正向 WebSocket 地址",
+    example: "ws://127.0.0.1:3001", secret: "网关 Token（按需）", help: "先在 OneBot 网关登录 QQ，再连接此处。",
+  },
+  feishu: {
+    name: "飞书", icon: "飞", placeholder: "例如 oc_群聊ID", identifier: "App ID",
+    example: "cli_…", secret: "App Secret", help: "在浏览器用自己的飞书账号授权，同步你的会话。",
+  },
 };
+const connectionLabels = { disconnected: "未连接", connecting: "连接中", authorizing: "待登录", connected: "已连接", reconnecting: "重连中", error: "连接异常" };
 const names = { chat: "主对话", activity: "活动记录", qq: "QQ", feishu: "飞书" };
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const editor = element("chat-input");
 const groups = element("app-groups");
+const trackingSearch = element("conversation-search");
+const identifier = element("connection-identifier");
+const secret = element("connection-secret");
+const qqMode = element("qq-mode");
 let workspace = null;
 let page = "chat";
 let filter = "all";
 let busy = false;
 let pendingMessage = "";
+let operation = 0;
+let polling = false;
+let privateChats = new Set();
+let catalogStamp = "";
 
 function make(tag, className, text) {
   const node = document.createElement(tag);
@@ -52,15 +67,30 @@ function updateControls() {
     button.disabled = busy || !workspace;
   }
   element("send").disabled = busy || !workspace || !editor.value.trim();
+  for (const input of document.querySelectorAll(".tracking-choice input")) input.disabled = busy || !workspace;
+  if (apps[page]) {
+    const state = workspace?.connections[page]?.state || "disconnected";
+    const active = ["connecting", "authorizing", "connected", "reconnecting"].includes(state);
+    element("connect-app").disabled = busy || !workspace || active;
+    qqMode.disabled = busy || active;
+    element("disconnect-app").hidden = state === "disconnected";
+    element("disconnect-app").textContent = state === "authorizing" ? "取消登录" : "断开";
+    identifier.disabled = secret.disabled = busy || active;
+  }
 }
 
 async function perform(action, payload, errorTarget = showNotice) {
   if (busy) return false;
+  operation += 1;
   busy = true;
   showNotice("");
   updateControls();
   try {
+    const previous = workspace?.connections;
     workspace = await request(action, payload);
+    if (previous && apps[page] && previous[page].scope_account !== workspace.connections[page].scope_account) {
+      loadScope(workspace.apps[page]);
+    }
     showNotice(workspace.notice);
     return true;
   } catch (error) {
@@ -86,6 +116,7 @@ function selectPage(next) {
   element("page-activity").hidden = page !== "activity";
   element("page-app").hidden = !apps[page];
   if (apps[page]) loadAppForm();
+  updateControls();
   if (page === "chat") scrollToEnd();
 }
 
@@ -94,7 +125,64 @@ function groupLines() {
 }
 
 function updateGroupCount() {
-  element("group-count").textContent = `${groupLines().length} 个群`;
+  element("group-count").textContent = `${groupLines().length} 个群 · ${privateChats.size} 个私聊`;
+}
+
+function renderCatalog(force = false) {
+  if (!apps[page]) return;
+  const connection = workspace?.connections[page] || {};
+  const rows = connection.conversations || [];
+  const stamp = JSON.stringify([page, connection.scope_account, connection.state, rows]);
+  if (!force && catalogStamp === stamp) return;
+  catalogStamp = stamp;
+  const selection = { group: new Set(groupLines()), private: privateChats };
+  const filter = trackingSearch.value.trim().toLocaleLowerCase();
+  const available = rows.length || selection.group.size || selection.private.size;
+  element("conversation-picker").hidden = !available;
+  element("tracking-status").textContent = rows.length ? "" : connection.state !== "connected"
+    ? "连接账号后可查看群聊和私聊。" : Array.isArray(connection.conversations)
+      ? "平台暂未返回可选会话。" : "正在读取会话列表。";
+  for (const kind of ["group", "private"]) {
+    const entries = new Map(rows.filter(row => row.kind === kind).map(row => [row.id, row]));
+    for (const id of selection[kind]) {
+      if (!entries.has(id)) entries.set(id, { id, kind, name: id });
+    }
+    const matched = [...entries.values()].filter(row => `${row.name} ${row.id}`.toLocaleLowerCase().includes(filter));
+    matched.sort((a, b) => a.name.localeCompare(b.name, "zh-CN", { numeric: true }));
+    const container = element(kind === "group" ? "tracking-groups" : "tracking-private");
+    const scroll = container.scrollTop;
+    container.replaceChildren();
+    for (const { id, name } of matched) {
+      const label = make("label", "tracking-choice");
+      const input = make("input");
+      input.type = "checkbox";
+      input.checked = selection[kind].has(id);
+      input.disabled = busy || !workspace;
+      input.addEventListener("change", () => {
+        const selected = kind === "group" ? new Set(groupLines()) : privateChats;
+        if (input.checked) selected.add(id);
+        else selected.delete(id);
+        if (kind === "group") groups.value = [...selected].join("\n");
+        updateGroupCount();
+      });
+      const text = make("span", "tracking-name", name);
+      if (id !== name) text.append(make("small", "", id));
+      label.append(input, text);
+      container.append(label);
+    }
+    if (!matched.length) container.append(make("p", "tracking-empty", filter ? "没有匹配的会话" : "暂无会话"));
+    container.scrollTop = scroll;
+  }
+}
+
+function loadScope(config) {
+  const account = workspace?.connections[page]?.scope_account;
+  element("groups-help").textContent = account ? `勾选后保存，收录范围关联账号 ${account}。` : "勾选会话并保存。";
+  groups.value = config?.groups.join("\n") || "";
+  privateChats = new Set(config?.private_chats || []);
+  element("settings-note").textContent = "";
+  updateGroupCount();
+  renderCatalog(true);
 }
 
 function loadAppForm() {
@@ -104,12 +192,91 @@ function loadAppForm() {
   icon.className = `app-mark large ${page}-mark`;
   icon.textContent = app.icon;
   element("app-title").textContent = app.name;
-  element("app-description").textContent = `管理 Ohana 的${app.name}群聊和私聊配置。`;
+  element("app-description").textContent = "连接账号并设置要收录的会话。";
+  element("identifier-label").textContent = app.identifier;
+  element("secret-label").textContent = app.secret;
+  identifier.placeholder = app.example;
+  identifier.value = workspace?.connections[page]?.identifier || (page === "qq" ? app.example : "");
+  secret.value = "";
   groups.placeholder = app.placeholder;
-  groups.value = config?.groups.join("\n") || "";
-  element("allow-private").checked = config?.accept_private || false;
-  element("settings-note").textContent = "";
-  updateGroupCount();
+  trackingSearch.value = "";
+  element("manual-groups").open = false;
+  loadScope(config);
+  renderConnections();
+}
+
+function renderConnectionForm() {
+  const qq = page === "qq";
+  const scan = qq && qqMode.value === "napcat";
+  element("qq-gateway-mode").hidden = !qq;
+  element("connection-fields").hidden = scan;
+  element("feishu-callback").hidden = page !== "feishu";
+  identifier.required = !scan;
+  secret.required = page === "feishu";
+  element("connection-help").textContent = scan ? "从 Ohana 启动 NapCat，用自己的 QQ 账号登录。" : apps[page].help;
+  element("connect-app").textContent = scan ? "扫码登录 QQ" : page === "feishu" ? "用飞书账号登录" : "连接";
+  const localRuntime = workspace?.connections.qq.napcat_available;
+  element("connection-note").textContent = scan
+    ? (localRuntime ? "" : "首次使用需提供 NapCat v4.18.42 Windows Node 便携版。")
+    : "凭证仅用于本次运行。重启后需要重新连接。";
+}
+
+function renderConnections() {
+  for (const name of Object.keys(apps)) {
+    const connection = workspace?.connections[name];
+    element(`${name}-nav-state`).textContent = connectionLabels[connection?.state] || "未连接";
+  }
+  if (!apps[page]) return;
+  renderConnectionForm();
+  const connection = workspace?.connections[page] || {};
+  const state = connection.state || "disconnected";
+  element("connection-status").dataset.state = state;
+  element("connection-state").textContent = connectionLabels[state];
+  const account = connection.account ? `接入账号 ${connection.account}` : "";
+  element("connection-detail").textContent = [account, connection.detail].filter(Boolean).join(" · ");
+  const authorization = page === "feishu" && state === "authorizing" ? connection.authorization_url : "";
+  const link = element("feishu-login-url");
+  element("feishu-authorization").hidden = !authorization;
+  if (authorization) link.href = authorization;
+  else link.removeAttribute("href");
+  const qr = page === "qq" && state === "authorizing" && connection.qr_png;
+  const qrImage = element("qq-qr-image");
+  element("qq-qr").hidden = !qr;
+  if (qr) {
+    const src = `data:image/png;base64,${qr}`;
+    if (qrImage.getAttribute("src") !== src) qrImage.src = src;
+  } else qrImage.removeAttribute("src");
+  element("archive-card").hidden = !connection.account;
+  element("archive-messages").textContent = connection.messages ?? "—";
+  element("archive-images").textContent = connection.images ?? "—";
+  element("archive-pending").textContent = connection.pending_images ?? "—";
+  element("archive-failed").textContent = connection.failed_images ?? "—";
+  element("archive-received").textContent = connection.stats_error ? "暂时无法读取收录统计" : connection.last_message_at
+    ? `最近收录 ${dateFormat.format(new Date(connection.last_message_at))}` : "还没有收到符合收录范围的消息";
+  renderCatalog();
+}
+
+async function refreshConnections() {
+  if (!workspace || busy || polling || (!apps[page] && !Object.values(workspace.connections).some(item => item.state !== "disconnected"))) return;
+  const requested = operation;
+  polling = true;
+  try {
+    const connections = await request("app_status");
+    if (requested === operation && !busy) {
+      const previous = workspace.connections;
+      workspace.connections = connections;
+      for (const name of Object.keys(apps)) workspace.apps[name] = connections[name].scope;
+      if (apps[page] && previous[page].scope_account !== connections[page].scope_account) {
+        loadScope(workspace.apps[page]);
+      }
+      renderConnections();
+      updateControls();
+    }
+  } catch (error) {
+    if (apps[page] && requested === operation) showNotice(error.message || String(error));
+  } finally {
+    polling = false;
+  }
 }
 
 function messageNode(role, text, pending = false) {
@@ -167,14 +334,11 @@ function render() {
     element("chat-mode-note").textContent = model ? "会话保存在本地" : "离线回显 · 用于调试";
     element("model-description").textContent = model ? `当前配置的模型是 ${model}。` : "当前为离线回显模式。";
     element("conversation-label").textContent = workspace.conversation ? `会话 ${workspace.conversation.slice(0, 8)}` : "";
-    for (const name of Object.keys(apps)) {
-      const config = workspace.apps[name];
-      element(`${name}-nav-state`).textContent = config.groups.length || config.accept_private ? "已配置" : "未连接";
-    }
   } else {
     element("model-label").textContent = "本地模型";
     element("chat-mode-note").textContent = "等待本地工作区";
   }
+  renderConnections();
   renderMessages();
   const items = workspace?.activities || [];
   renderActivity(element("recent-activity"), items.slice(0, 7));
@@ -232,21 +396,39 @@ element("new-chat").addEventListener("click", async () => {
   }
 });
 
-groups.addEventListener("input", updateGroupCount);
+groups.addEventListener("input", () => {
+  updateGroupCount();
+  renderCatalog(true);
+});
+trackingSearch.addEventListener("input", () => renderCatalog(true));
+qqMode.addEventListener("change", renderConnectionForm);
+element("connection-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const app = page;
+  if (!apps[app] || busy) return;
+  const payload = app === "qq" && qqMode.value === "napcat" ? { app, mode: "napcat" }
+    : { app, identifier: identifier.value, secret: secret.value };
+  const connected = await perform("connect_app", payload);
+  if (connected && page === app) secret.value = "";
+});
+element("disconnect-app").addEventListener("click", () => {
+  if (apps[page]) perform("disconnect_app", { app: page });
+});
 element("app-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const app = page;
-  const privateSwitch = element("allow-private");
-  const payload = { app, groups: groupLines(), accept_private: privateSwitch.checked };
+  if (!apps[app] || busy || !workspace) return;
+  const payload = { app, groups: groupLines(), private_chats: [...privateChats],
+    scope_account: workspace.connections[app].scope_account };
   element("settings-note").textContent = "";
-  groups.disabled = privateSwitch.disabled = true;
+  groups.disabled = true;
   try {
     if (await perform("save_app", payload) && page === app) {
-      loadAppForm();
+      loadScope(workspace.apps[app]);
       element("settings-note").textContent = "已保存本地配置";
     }
   } finally {
-    groups.disabled = privateSwitch.disabled = false;
+    groups.disabled = false;
   }
 });
 element("session-button").addEventListener("click", () => {
@@ -272,3 +454,4 @@ if (!tauri) element("surface-label").textContent = "浏览器预览";
 perform("load").then(() => {
   if (apps[page]) loadAppForm();
 });
+setInterval(refreshConnections, 2500);

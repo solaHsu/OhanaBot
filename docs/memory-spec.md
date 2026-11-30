@@ -1,6 +1,6 @@
 # 记忆与成长规范
 
-本规范描述 `bot/engine/storage/`、`bot/engine/growth/` 与 `bot/engine/manage.py` 的当前实现行为。
+本规范适用于旧 QQ 引擎的 `bot/engine/storage/`、`bot/engine/growth/` 和 `bot/engine/manage.py`。当前 ChatCore 的本地聊天保留会话和消息历史，聊天处理器从同一会话选取近期已完成的问答作为模型上下文。人物画像、风格基线、记忆更新与 Markdown 快照属于独立运行的旧引擎。 [ChatCore 存储与上下文](chat-core.md)
 
 ## 1. 分层与索引
 

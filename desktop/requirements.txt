@@ -1,0 +1,2 @@
+# Install with the same Python the desktop uses (OHANA_PYTHON).
+websocket-client==1.9.0
