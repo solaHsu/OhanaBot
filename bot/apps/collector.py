@@ -21,7 +21,7 @@ from ._http import ServiceError
 from .connections import bind_account, scope_key
 from .feishu.user import OPEN_API, FeishuLoginRequired, UserClient, authorize
 from .inbox import Inbox, IncomingMessage, archive_path
-from .napcat import NapCat
+from .napcat import NapCat, is_qq_account
 
 _MAX_IMAGE = 20 * 1024 * 1024
 _QQ_IMAGE_DOMAINS = ("qpic.cn", "multimedia.nt.qq.com.cn", "multimedia.nt.qq.com")
@@ -195,12 +195,12 @@ class Collector:
         self.inbox = None
         self.images_ready = threading.Event()
 
-    def connect_account(self, account: str, get_image) -> None:
+    def connect_account(self, account: str, get_image, *, managed_qq: bool = False) -> None:
         if self.account != account:
             if self.account is not None:
                 raise ServiceError("接入账号已变化，请重新连接")
             self.inbox = Inbox(archive_path(self.database, self.app, account))
-            bind_account(self.database, self.app, account)
+            bind_account(self.database, self.app, account, managed_qq=managed_qq)
             self.account = account
             threading.Thread(target=self._collect_images, args=(get_image,), daemon=True).start()
         _emit("connected", account)
@@ -261,7 +261,8 @@ def qq_conversations(kind: str, rows: list) -> list[dict]:
     return list(result.values())
 
 
-def _run_qq(collector: Collector, identifier: str, secret: str, napcat: NapCat | None = None) -> None:
+def _run_qq(collector: Collector, identifier: str, secret: str, napcat: NapCat | None = None,
+            expected_account: str | None = None) -> None:
     import websocket
 
     def read(ws) -> dict:
@@ -301,9 +302,11 @@ def _run_qq(collector: Collector, identifier: str, secret: str, napcat: NapCat |
                     raise ServiceError("QQ 网关没有返回登录信息")
                 data = frame.get("data")
                 account = str(data.get("user_id") or "") if isinstance(data, dict) else ""
-                if frame.get("retcode") != 0 or not account or not account.isascii() or not account.isdigit():
+                if frame.get("retcode") != 0 or not is_qq_account(account):
                     raise ServiceError("请先在 OneBot 网关登录 QQ")
-                collector.connect_account(account, partial(_qq_image, identifier))
+                if expected_account is not None and account != expected_account:
+                    raise ServiceError("快速登录返回了其他 QQ 账号，请重新扫码")
+                collector.connect_account(account, partial(_qq_image, identifier), managed_qq=napcat is not None)
                 for frame in pending:
                     collector.ingest(qq_message(frame, account))
                 ws.settimeout(30)
@@ -454,14 +457,14 @@ def main() -> None:
     args = parser.parse_args()
     config = json.loads(sys.stdin.buffer.readline())
     directory = config.get("napcat_directory")
-    napcat = NapCat(args.db, directory) if directory else None
+    napcat = NapCat(args.db, directory, config.get("quick_account")) if directory else None
     threading.Thread(target=_wait_for_parent, args=(napcat,), daemon=True).start()
     collector = Collector(args.db, args.app)
     try:
         if napcat is not None:
             napcat.start()
-            napcat.wait_for_login(lambda qr: _emit("authorizing", detail="请使用手机 QQ 扫码并确认登录", qr_png=qr))
-            _run_qq(collector, napcat.endpoint, napcat.token, napcat)
+            expected_account = napcat.wait_for_login(lambda qr, detail: _emit("authorizing", detail=detail, qr_png=qr))
+            _run_qq(collector, napcat.endpoint, napcat.token, napcat, expected_account)
         else:
             run = _run_qq if args.app == "qq" else _run_feishu
             run(collector, config["identifier"], config["secret"])

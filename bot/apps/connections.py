@@ -18,6 +18,8 @@ from .inbox import archive_path, archive_stats
 from .napcat import napcat_directory
 
 APP_NAMES = {"qq": "QQ", "feishu": "飞书"}
+NAPCAT_ACCOUNT_KEY = "napcat:qq_account"
+NAPCAT_PAUSED_KEY = "napcat:qq_paused"
 _EMPTY_STATUS = {"state": "disconnected", "account": None, "detail": ""}
 
 
@@ -25,7 +27,7 @@ def scope_key(app: str, account: str | None) -> str:
     return f"app:{app}:{account}" if account else f"app:{app}"
 
 
-def bind_account(workspace: Path, app: str, account: str) -> None:
+def bind_account(workspace: Path, app: str, account: str, *, managed_qq: bool = False) -> None:
     with closing(sqlite3.connect(workspace)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         last_key = f"last_account:{app}"
@@ -45,6 +47,9 @@ def bind_account(workspace: Path, app: str, account: str) -> None:
                     scope["private_enabled_at"] = dict.fromkeys(scope.get("private_chats", ()), now)
                     db.execute("UPDATE desktop_settings SET value = ? WHERE key = ?", (json.dumps(scope), key))
         db.execute("INSERT OR REPLACE INTO desktop_settings (key, value) VALUES (?, ?)", (last_key, json.dumps(account)))
+        if managed_qq:
+            db.executemany("INSERT OR REPLACE INTO desktop_settings (key, value) VALUES (?, ?)",
+                           [(NAPCAT_ACCOUNT_KEY, json.dumps(account)), (NAPCAT_PAUSED_KEY, "false")])
 
 
 def connection_credentials(app: str, identifier, secret) -> tuple[str, str]:
@@ -83,10 +88,21 @@ class Connections:
         self._connections = {app: _Connection() for app in APP_NAMES}
 
     def start(self, app: str, identifier: str, secret: str) -> None:
-        self._start(app, {"identifier": identifier, "secret": secret})
+        self._start(app, {"identifier": identifier, "secret": secret}, pause_restore=app == "qq")
 
-    def start_napcat(self) -> None:
-        self._start("qq", {"napcat_directory": str(napcat_directory(self.database, verify_version=True))})
+    def start_napcat(self, account: str | None = None, *, restore: bool = False, force_scan: bool = False) -> None:
+        try:
+            directory = napcat_directory(self.database, verify_version=True)
+            self._start("qq", {"napcat_directory": str(directory), "quick_account": None if force_scan else account},
+                        restore=restore, pause_restore=force_scan)
+        except (DispatchError, OSError) as exc:
+            if not restore:
+                raise
+            with self._lock:
+                status = self._connections["qq"].status
+                if status["state"] == "disconnected" and not self._napcat_paused():
+                    detail = str(exc) if isinstance(exc, DispatchError) else "无法启动 QQ 消息接收服务"
+                    status.update(state="error", detail=detail)
 
     def napcat_available(self) -> bool:
         try:
@@ -95,10 +111,23 @@ class Connections:
             return False
         return True
 
-    def _start(self, app: str, config: dict) -> None:
+    def _napcat_paused(self) -> bool:
+        with closing(sqlite3.connect(self.database)) as db:
+            row = db.execute("SELECT value FROM desktop_settings WHERE key = ?", (NAPCAT_PAUSED_KEY,)).fetchone()
+        return bool(row and json.loads(row[0]))
+
+    def _pause_napcat(self) -> None:
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT OR REPLACE INTO desktop_settings (key, value) VALUES (?, 'true')", (NAPCAT_PAUSED_KEY,))
+
+    def _start(self, app: str, config: dict, *, restore: bool = False, pause_restore: bool = False) -> None:
         payload = json.dumps(config).encode("utf-8") + b"\n"
         with self._lock:
+            if restore and (self._connections[app].status["state"] != "disconnected" or self._napcat_paused()):
+                return
             self._stop(app)
+            if pause_restore:
+                self._pause_napcat()
             process = subprocess.Popen(
                 [sys.executable, "-B", "-m", "bot.apps.collector", "--db", str(self.database), app],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -150,9 +179,11 @@ class Connections:
         connection.status.pop("qr_png", None)
         connection.status.pop("conversations", None)
 
-    def stop(self, app: str) -> None:
+    def stop(self, app: str, *, pause_restore: bool = False) -> None:
         with self._lock:
             self._stop(app)
+            if pause_restore:
+                self._pause_napcat()
 
     def account(self, app: str) -> str | None:
         with self._lock:

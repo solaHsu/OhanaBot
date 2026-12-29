@@ -15,7 +15,8 @@ from pathlib import Path
 from bot.core import ChatCore, DispatchError, SQLiteStore
 
 from .chat import _ACTOR, _TARGET, model_settings, register_local_chat
-from .connections import APP_NAMES, Connections, connection_credentials, scope_key
+from .connections import APP_NAMES, NAPCAT_ACCOUNT_KEY, NAPCAT_PAUSED_KEY, Connections, connection_credentials, scope_key
+from .napcat import is_qq_account, napcat_profile
 
 _DEFAULT_APPS = {app: {"groups": [], "accept_private": False} for app in APP_NAMES}
 _UI = Path(__file__).resolve().parents[2] / "desktop" / "ui"
@@ -47,6 +48,16 @@ class Workspace:
         self.connection.execute(
             "INSERT OR REPLACE INTO desktop_settings (key, value) VALUES (?, ?)", (key, json.dumps(value)),
         )
+
+    def remembered_qq(self) -> str | None:
+        account = self.get(NAPCAT_ACCOUNT_KEY)
+        if is_qq_account(account):
+            return account
+        # Earlier versions recorded only the connected account. A managed OneBot profile distinguishes it from an external gateway.
+        previous = self.get("last_account:qq")
+        if is_qq_account(previous) and (napcat_profile(self.connections.database) / "config" / f"onebot11_{previous}.json").is_file():
+            return previous
+        return None
 
     def record(self, category: str, title: str, detail: str, status: str = "success") -> None:
         self.connection.execute(
@@ -108,17 +119,21 @@ class Workspace:
                 raise DispatchError("未知应用")
             if self.connections is None:
                 raise DispatchError("请从桌面或浏览器预览连接外部应用")
-            if action == "connect_app" and payload.get("mode") == "napcat":
+            mode = payload.get("mode")
+            if action == "connect_app" and mode in ("napcat", "napcat_scan"):
                 if app != "qq":
                     raise DispatchError("NapCat 仅用于连接 QQ")
-                self.connections.start_napcat()
+                if mode == "napcat_scan":
+                    self.connections.start_napcat(force_scan=True)
+                else:
+                    self.connections.start_napcat(self.remembered_qq())
             elif action == "connect_app":
                 identifier, secret = connection_credentials(app, payload.get("identifier"), payload.get("secret", ""))
                 with self.connection:
                     self.put(f"connection:{app}", identifier)
                 self.connections.start(app, identifier, secret)
             else:
-                self.connections.stop(app)
+                self.connections.stop(app, pause_restore=app == "qq")
         elif action == "send":
             text = payload.get("text")
             if not isinstance(text, str) or not text.strip() or len(text) > 16_000:
@@ -144,7 +159,12 @@ class Workspace:
                         self.record("chat", "生成会话回复", f"{self.model} · 已写入会话")
             except sqlite3.Error:
                 notice = f"{notice}。活动记录暂时无法写入。" if reply_failed else "回复已保存，活动记录暂时无法写入。"
-        elif action != "load":
+        elif action == "load":
+            if self.connections is not None and not self.get(NAPCAT_PAUSED_KEY, False):
+                account = self.get(NAPCAT_ACCOUNT_KEY)
+                if is_qq_account(account):
+                    self.connections.start_napcat(account, restore=True)
+        else:
             raise DispatchError("未知的桌面操作")
         return self.snapshot(conversation, notice, reply_failed)
 

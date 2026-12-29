@@ -68,13 +68,13 @@ python -m bot.apps.desktop --preview
 python -m pip install -r desktop/requirements.txt
 ```
 
-- **QQ 扫码登录**。当前支持 NapCat v4.18.42 Windows Node 便携包。开发环境解压到 `runtime/napcat`，让 `node.exe`、`index.js` 和 `wrapper.node` 位于该目录根部，也可通过 `OHANA_NAPCAT_DIR` 指定新解压的本机便携目录。打包版默认从工作区数据库同级的 `napcat` 目录加载便携版。点「扫码登录 QQ」后，在 Ohana 窗口内扫描二维码。Ohana 自动分配本机 WebSocket 端口和 Token，断开或取消登录后停止其启动的 NapCat。便携运行包由使用者单独提供。 [社区归档](https://github.com/XingYunStar/NapCatQQ/releases/tag/v4.18.42) · [NapCat 许可](https://github.com/XingYunStar/NapCatQQ/blob/9335843/LICENSE)
+- **QQ 托管登录**。当前支持 NapCat v4.18.42 Windows Node 便携包。开发环境解压到 `runtime/napcat`，让 `node.exe`、`index.js` 和 `wrapper.node` 位于该目录根部，也可通过 `OHANA_NAPCAT_DIR` 指定新解压的本机便携目录。打包版默认从工作区数据库同级的 `napcat` 目录加载便携版。首次点「连接 QQ」后在 Ohana 窗口扫码。连上后，Ohana 会记录账号，下次打开同一工作区时优先用 NapCat 的本地会话快速登录。升级自旧版时，先点一次「连接 QQ」以启用启动时恢复。QQ 要求重新验证时会显示二维码，也可以主动选择「重新扫码 / 切换账号」。点「断开」会停止托管网关并暂停自动恢复，下次点「连接 QQ」仍可尝试快速登录。Ohana 为每次运行分配本机 WebSocket 端口和 Token。便携运行包由使用者单独提供。 [社区归档](https://github.com/XingYunStar/NapCatQQ/releases/tag/v4.18.42) · [NapCat 快速登录实现](https://github.com/XingYunStar/NapCatQQ/blob/v4.18.42/packages/napcat-shell/base.ts#L474-L497)
 - **手动连接 OneBot**。在网关登录 QQ，启用 OneBot 11 正向 WebSocket，消息格式选数组。Ohana 的 QQ 页面选择「手动连接 OneBot」，再填实际地址和 Token。远程网关使用 `wss://`。两种登录方式都通过 `get_group_list` 和 `get_friend_list` 读取群聊和可选私聊联系人。 [OneBot 11 标准 API](https://github.com/botuniverse/onebot-11/blob/master/api/public.md)
 - **OpenQQ 图片**。Ohana 读取与正向 WebSocket 使用相同回环 IP 和端口的 `/openqq/media/` 地址。默认连接地址为 `ws://127.0.0.1:3001/`。使用 OpenQQ 的独立 HTTP 端口提供图片时，请关闭该 HTTP 服务，让媒体通过正向 WebSocket 的端口提供。 [OpenQQ 连接与媒体说明](https://github.com/feijx3/OpenQQ/blob/main/docs/connect.md)
 - **飞书**。在开放平台准备一个允许本人授权的应用，将 `http://127.0.0.1:18764/feishu/callback` 加入应用的重定向 URL。在用户身份下配置 `im:chat:read`、`im:message:readonly`、`im:message.group_msg:get_as_user`、`im:message.p2p_msg:get_as_user`、`im:resource` 和 `offline_access` 后发布。在 Ohana 的飞书页输入该 OAuth 应用的 App ID 和 App Secret，点击「用飞书账号登录」，在飞书官方浏览器页面用自己的账号授权。授权后以本人身份访问权限范围内的会话。 [飞书用户授权](https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/get-access-token?lang=zh-CN) · [官方本机回调示例](https://github.com/larksuite/lark-samples/blob/main/web_app_with_auth/python/README.zh.md) · [读取消息](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/list)
 - **收录范围**。连接后可搜索群聊与私聊，逐项勾选会话，再点击「保存配置」。飞书列表受本人的授权范围限制。可通过「手动填写群标识」补充 QQ 群号或飞书群 ID。首次连接采用预先保存的群名单，切换到另一个新账号时重新选择。旧版的全量私聊开关停止生效，需要重新勾选私聊。此前的本地归档仍可保留。页面会显示连接状态、已入库消息数和图片的下载状态。
 
-接收进程随桌面或预览服务运行。QQ 在连接期间接收推送，断线后尝试重连。飞书每轮结束后等待 15 秒再同步，从启用收录的时间起读取并保存进度，撤销收录再开启会建立新的时间窗口。同步间隔还受会话数、飞书接口权限及限流影响。凭证仅用于本次运行，重启后重新登录。
+接收进程随桌面或预览服务运行。QQ 在连接期间接收推送，断线后尝试重连。飞书每轮结束后等待 15 秒再同步，从启用收录的时间起读取并保存进度，撤销收录再开启会建立新的时间窗口。同步间隔还受会话数、飞书接口权限及限流影响。手动 OneBot 和飞书的凭证仅用于本次运行，重启后需要重新连接。
 
 每个平台账号的库位于 `<工作区库文件名>.apps/<平台>/<账号键>/events.sqlite3`。飞书新库以登录用户的 `open_id` 隔离。图片字节与消息在同一个账号库保存，支持 QQ 数组消息中的图片，以及飞书图片消息和富文本中的图片。桌面主对话使用自己的本地历史。
 

@@ -74,7 +74,7 @@ function updateControls() {
     element("connect-app").disabled = busy || !workspace || active;
     qqMode.disabled = busy || active;
     element("disconnect-app").hidden = state === "disconnected";
-    element("disconnect-app").textContent = state === "authorizing" ? "取消登录" : "断开";
+    element("disconnect-app").textContent = ["connecting", "authorizing"].includes(state) ? "取消登录" : "断开";
     identifier.disabled = secret.disabled = busy || active;
   }
 }
@@ -207,17 +207,18 @@ function loadAppForm() {
 
 function renderConnectionForm() {
   const qq = page === "qq";
-  const scan = qq && qqMode.value === "napcat";
+  const managed = qq && qqMode.value !== "manual";
+  const scan = qqMode.value === "napcat_scan";
   element("qq-gateway-mode").hidden = !qq;
-  element("connection-fields").hidden = scan;
+  element("connection-fields").hidden = managed;
   element("feishu-callback").hidden = page !== "feishu";
-  identifier.required = !scan;
+  identifier.required = !managed;
   secret.required = page === "feishu";
-  element("connection-help").textContent = scan ? "从 Ohana 启动 NapCat，用自己的 QQ 账号登录。" : apps[page].help;
-  element("connect-app").textContent = scan ? "扫码登录 QQ" : page === "feishu" ? "用飞书账号登录" : "连接";
+  element("connection-help").textContent = managed ? "从 Ohana 启动 NapCat，用自己的 QQ 账号登录。" : apps[page].help;
+  element("connect-app").textContent = managed ? (scan ? "扫码登录 QQ" : "连接 QQ") : page === "feishu" ? "用飞书账号登录" : "连接";
   const localRuntime = workspace?.connections.qq.napcat_available;
-  element("connection-note").textContent = scan
-    ? (localRuntime ? "" : "首次使用需提供 NapCat v4.18.42 Windows Node 便携版。")
+  element("connection-note").textContent = managed
+    ? (localRuntime ? (scan ? "" : "优先恢复上次的登录，需要重新验证时再扫码。") : "首次使用需提供 NapCat v4.18.42 Windows Node 便携版。")
     : "凭证仅用于本次运行。重启后需要重新连接。";
 }
 
@@ -406,7 +407,7 @@ element("connection-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const app = page;
   if (!apps[app] || busy) return;
-  const payload = app === "qq" && qqMode.value === "napcat" ? { app, mode: "napcat" }
+  const payload = app === "qq" && qqMode.value !== "manual" ? { app, mode: qqMode.value }
     : { app, identifier: identifier.value, secret: secret.value };
   const connected = await perform("connect_app", payload);
   if (connected && page === app) secret.value = "";

@@ -18,11 +18,11 @@ from urllib.request import urlopen
 
 from bot.apps._http import ServiceError
 from bot.apps.collector import Collector, ImageRejected, _qq_image, _sync_feishu, download_image, qq_conversations, qq_message
-from bot.apps.connections import bind_account, connection_credentials
+from bot.apps.connections import Connections, bind_account, connection_credentials
 from bot.apps.desktop import dispatch
 from bot.apps.feishu.user import FeishuLoginRequired, UserClient, authorize
 from bot.apps.inbox import IncomingMessage, archive_path, archive_stats
-from bot.apps.napcat import NapCat
+from bot.apps.napcat import NapCat, napcat_profile
 from bot.core import DispatchError
 
 
@@ -178,6 +178,7 @@ class ExternalInboxTests(unittest.TestCase):
         second = NapCat(self.workspace, str(first.directory))
         child = Mock()
         child.poll.return_value = None
+        child.stdout = BytesIO()
         with patch("bot.apps.napcat.subprocess.Popen", return_value=child) as start:
             try:
                 first.start()
@@ -191,6 +192,94 @@ class ExternalInboxTests(unittest.TestCase):
                 second.close()
                 first.close()
         child.terminate.assert_called_once()
+
+    def test_managed_napcat_reports_scan_error_and_refresh_without_raw_log_data(self):
+        napcat = NapCat(self.workspace, str(self.workspace.parent))
+        for line, phase in [
+            ("[Core] [Login] 二维码已被扫描，等待确认...", "confirm"),
+            ("[Core] [Login] Login Error,ErrType:  1  ErrCode: 3", "refresh"),
+            ("二维码已保存到 [private path]", "scan"),
+            ("[Core] [Login] Login Error , ErrInfo: private details", "rejected"),
+            ("当前账号([private id])已登录,无法重复登录", "duplicate"),
+            ("[NapCat] 已通知主进程登录成功", "connecting"),
+        ]:
+            with self.subTest(phase=phase):
+                napcat._read_login_status(BytesIO(("\x1b[33m" + line + "\x1b[0m\n").encode("utf-8")))
+                self.assertEqual(napcat._login_phase, phase)
+
+    def test_desktop_restores_verified_managed_account_until_explicit_disconnect(self):
+        connections = Connections(self.workspace)
+        dispatch(self.workspace, {"action": "load"})
+        bind_account(self.workspace, "qq", "1001", managed_qq=True)
+        bind_account(self.workspace, "qq", "1002")
+        with patch.object(connections, "start_napcat") as start:
+            dispatch(self.workspace, {"action": "load"}, connections)
+            start.assert_called_once_with("1001", restore=True)
+            start.reset_mock()
+            dispatch(self.workspace, {"action": "disconnect_app", "payload": {"app": "qq"}}, connections)
+            dispatch(self.workspace, {"action": "load"}, connections)
+            start.assert_not_called()
+            dispatch(self.workspace, {"action": "connect_app", "payload": {"app": "qq", "mode": "napcat"}}, connections)
+            start.assert_called_once_with("1001")
+            start.reset_mock()
+            dispatch(self.workspace, {"action": "connect_app", "payload": {"app": "qq", "mode": "napcat_scan"}}, connections)
+            start.assert_called_once_with(force_scan=True)
+
+    def test_desktop_reuses_legacy_account_only_if_its_managed_profile_exists(self):
+        connections = Connections(self.workspace)
+        dispatch(self.workspace, {"action": "load"})
+        bind_account(self.workspace, "qq", "1001")
+        request = {"action": "connect_app", "payload": {"app": "qq", "mode": "napcat"}}
+        with patch.object(connections, "start_napcat") as start:
+            dispatch(self.workspace, request, connections)
+            start.assert_called_once_with(None)
+            config = napcat_profile(self.workspace) / "config" / "onebot11_1001.json"
+            config.parent.mkdir(parents=True)
+            config.touch()
+            start.reset_mock()
+            dispatch(self.workspace, request, connections)
+            start.assert_called_once_with("1001")
+
+    def test_managed_restore_rechecks_disconnect_before_spawning(self):
+        connections = Connections(self.workspace)
+        dispatch(self.workspace, {"action": "load"})
+        bind_account(self.workspace, "qq", "1001", managed_qq=True)
+
+        def validate(*_args, **_kwargs):
+            connections.stop("qq", pause_restore=True)
+            return self.workspace.parent
+
+        with (patch("bot.apps.connections.napcat_directory", side_effect=validate),
+              patch("bot.apps.connections.subprocess.Popen") as start):
+            connections.start_napcat("1001", restore=True)
+            start.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "NapCat Windows profile locking")
+    def test_managed_napcat_uses_local_quick_login_and_accepts_a_fresh_qr_fallback(self):
+        napcat = NapCat(self.workspace, str(self.workspace.parent), "1001")
+        child = Mock()
+        child.poll.return_value = None
+        child.stdout = BytesIO()
+        with patch("bot.apps.napcat.subprocess.Popen", return_value=child) as start:
+            try:
+                napcat.start()
+                self.assertEqual(start.call_args.args[0][-2:], ["-q", "1001"])
+                self.assertEqual(start.call_args.kwargs["env"]["NAPCAT_QQ_DATA_DIR"], str(napcat.profile / "qq"))
+                with patch("bot.apps.napcat.socket.socket") as socket_factory:
+                    connection = socket_factory.return_value.__enter__.return_value
+                    connection.connect_ex.return_value = 0
+                    update = Mock()
+                    self.assertEqual(napcat.wait_for_login(update), "1001")
+                    update.assert_not_called()
+                    napcat.qr.parent.mkdir()
+                    png = b"\x89PNG\r\n\x1a\nsample\x00\x00\x00\x00IEND\xaeB\x60\x82"
+                    napcat.qr.write_bytes(png)
+                    connection.connect_ex.side_effect = [1, 0]
+                    with patch("bot.apps.napcat.time.sleep"):
+                        self.assertIsNone(napcat.wait_for_login(update))
+                    update.assert_called_once_with(base64.b64encode(png).decode(), "请用手机 QQ 扫码并确认登录")
+            finally:
+                napcat.close()
 
     def test_feishu_oauth_callback_rejects_wrong_state_and_uses_pkce(self):
         with socket.socket() as listener:
